@@ -1,4 +1,7 @@
 spring:
+  config:
+    # 연체 안내 문구(피하는 방법·근거) — 사람이 쓰는 파일. AI가 만들지 않는다
+    import: classpath:notice/overdue.yml
   profiles:
     active: local
   datasource:
@@ -55,6 +58,25 @@ app:
     stale-after-seconds: 120
     # 이 기간이 지난 키는 매일 새벽 지운다 — 멱등이 보장되는 기간이기도 하다
     retention-days: 7
+  notice:
+    ai:
+      # 연체 안내의 "쉽게 설명 보기" — Google Gemini API. 기본은 꺼짐(CI·로컬은 키 없이 기본 문구로 동작)
+      enabled: ${NOTICE_AI_ENABLED:false}
+      base-url: ${NOTICE_AI_BASE_URL:https://generativelanguage.googleapis.com}
+      # 모델 이름은 Google AI Studio 콘솔에서 복사한다 — 무료 모델은 자주 바뀌고 종료된다
+      model: ${NOTICE_AI_MODEL:}
+      # 키는 환경변수로만. 저장소·로그에 남기지 않는다
+      api-key: ${NOTICE_AI_API_KEY:}
+      # 생각(thinking)하는 모델이라 3초는 빠듯하다. 넘으면 기본 문구
+      timeout-ms: ${NOTICE_AI_TIMEOUT_MS:5000}
+      # 생각 단계를 낮춰 빠르게 — 모델이 지원하지 않으면 비운다(NOTICE_AI_THINKING_LEVEL=)
+      thinking-level: ${NOTICE_AI_THINKING_LEVEL:low}
+      # 생각에 쓰는 토큰도 여기에 들어간다 — 너무 작으면 빈 답이 온다
+      max-output-tokens: 1024
+  dev:
+    # 데모용 API(POST /api/dev/batch/overdue — 미래 기준일로 연체 배치 실행). 모든 대출 데이터를 바꾸므로 운영에서는 켜지 않는다.
+    # 기본 프로필이 local이라 CI·배포에서도 local이 켜진다 — 그래서 프로필이 아니라 이 설정으로 막는다
+    demo-enabled: ${APP_DEV_DEMO_ENABLED:false}
 
 jwt:
   # JWT 시크릿 키도 보안상 매우 중요하므로 변수화합니다.
