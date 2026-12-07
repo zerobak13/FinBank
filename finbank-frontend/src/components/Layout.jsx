@@ -3,9 +3,11 @@ import React from "react";
 const MENUS = [
     { key: "account", label: "계좌" },
     { key: "loan", label: "대출" },
+    { key: "notice", label: "확인할 일" },
 ];
 
-export default function Layout({ children, auth, menu, setMenu, handleLogout }) {
+/** badges: 메뉴 key → 배지 글자 (없으면 표시하지 않음) — 확인할 일 건수 */
+export default function Layout({ children, auth, menu, setMenu, handleLogout, badges = {} }) {
     return (
         <div className="min-h-screen bg-slate-950 text-slate-50 flex flex-col">
             <header className="border-b border-slate-800 bg-slate-950/80 backdrop-blur">
@@ -29,6 +31,11 @@ export default function Layout({ children, auth, menu, setMenu, handleLogout }) 
                                             : "text-slate-400 hover:text-slate-200 hover:bg-slate-800 border border-transparent"}`}
                                 >
                                     {m.label}
+                                    {badges[m.key] && (
+                                        <span className="ml-1.5 inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1 rounded-full bg-red-500 text-white text-[11px] font-bold align-middle">
+                                            {badges[m.key]}
+                                        </span>
+                                    )}
                                 </button>
                             ))}
                         </nav>
