@@ -16,7 +16,8 @@
 | 이자 계산 | 순수 자바 엔진을 네 겹으로 검증 | 외부 계산기와 월 상환금 일치 · 무작위 2만 건에서 숨은 버그를 찾아 차단 |
 | 대출 검색 | QueryDSL 동적 조건 + 복합 인덱스 | 10만 건에서 조사 행 37배 감소 · 응답 24배 단축 |
 | 연체 배치 | 커서 Reader · 멱등 3겹 · 청크 크기 실측 | 5만 건, 청크 100 → 1000에서 3.8배 |
-| 테스트 | 실제 MySQL 컨테이너에서 CI | 테스트 578개를 커밋마다 |
+| 연체 안내 | 상환 코드와 같은 계산으로 먼저 보여 주고, AI는 설명만 — 숫자는 코드가 검사 | 안내 금액 = 실제 출금액(테스트로 고정) · 금액이 틀린 AI 문장은 기본 문구로 |
+| 테스트 | 실제 MySQL 컨테이너에서 CI | 테스트 615개를 커밋마다 |
 | AI 하네스 | 구현·검증 에이전트 분리 + 강제 장치 3겹 | 판정 기준 수정 시도 차단 · 입력 계약 누락 4건 발견 |
 
 각 주제의 설계 과정·코드·숫자는 [전체 가이드](docs/FinBank_전체가이드.md)([PDF](docs/FinBank_전체가이드.pdf))에 장별로 정리했습니다.
@@ -42,12 +43,12 @@ docker compose up            # 백엔드 :8080, MySQL :3306
 ```bash
 # 직접 실행할 때 (MySQL 필요)
 cd finbank-backend
-./gradlew test        # 테스트 578개 — finbank_test 스키마
+./gradlew test        # 테스트 615개 — finbank_test 스키마
 ./gradlew perfTest    # 성능 측정 (인덱스 10만 건 / 배치 5만 건) — 수동 실행
 ./gradlew bootRun     # 개발 서버 — finbank 스키마
 
 cd finbank-frontend && npm install && npm run dev   # 화면 :5173
-npm test                                            # 화면 테스트 25개 (Node 내장 테스트)
+npm test                                            # 화면 테스트 29개 (Node 내장 테스트)
 ```
 
 개발용(`finbank`)과 테스트용(`finbank_test`) 스키마를 나눴습니다. 테스트가 매번 전 테이블을 비우기 때문에, 같은 스키마를 쓰면 테스트 한 번에 개발 데이터가 사라집니다. DB 접속 정보와 JWT 시크릿은 로컬에서는 gitignore된 `application-local.yml`이, Docker·CI에서는 환경변수가 채웁니다.
@@ -63,15 +64,17 @@ npm test                                            # 화면 테스트 25개 (No
 | 여신 | 상품 조회 → 신청(즉시 자동심사: 한도·연체 2룰) → 실행(상환 스케줄 확정 + 연결계좌 입금) → 회차 상환 · 전액 중도상환(견적 조회 후 잔여원금 + 경과이자 + 수수료 — 수수료는 대출일부터 3년 안에 갚을 때만, 금소법) |
 | 연체 | 매일 02:00 배치 — 납기 지난 회차를 연체로 전환 → 연체이자 일할 가산 → 연체 회차를 갚을 때 연체이자까지 수납 |
 | 조회 | 대출 검색(조건 7개 조합 · 페이징), 회차별 스케줄(연체 회차는 쌓인 연체이자까지), 신청 이력 |
-| 화면 | React — 계좌·이체, 대출 신청·실행·상환 |
+| 확인할 일 | 연체 중인 대출마다 정상화 금액·하루 증가 연체이자·피하는 방법·근거(약관)를 한 장으로, "쉽게 설명 보기"(AI — 선택, 기본 꺼짐) |
+| 화면 | React — 계좌·이체, 대출 신청·실행·상환, 확인할 일(메뉴 배지) |
 
 ### 기술 스택
 
 | 구분 | 사용 |
 |---|---|
 | 백엔드 | Java 17, Spring Boot 3.5, Spring Security + JWT, Spring Data JPA, QueryDSL, Spring Batch, Flyway |
-| DB | MySQL 8 — 금액은 `DECIMAL(19,4)`, 스키마는 마이그레이션 V1~V8 |
+| DB | MySQL 8 — 금액은 `DECIMAL(19,4)`, 스키마는 마이그레이션 V1~V9 |
 | 프론트엔드 | React, Vite, Tailwind CSS |
+| AI 설명 (선택) | Google Gemini API — Spring `RestClient`로 호출(새 라이브러리 없음), 기본 꺼짐 |
 | 실행·검증 | Docker Compose, GitHub Actions (MySQL 컨테이너 CI + 판정 기준 가드) |
 | AI 하네스 | Claude Code (역할별 에이전트 · PreToolUse hook), Python (가드 · diff 검사) |
 
@@ -85,21 +88,23 @@ flowchart LR
         subgraph SVC["서비스"]
             DEP["수신<br/>회원 · 계좌 · 이체"]
             LOAN["여신<br/>신청 · 실행 · 상환 · 검색"]
+            NOTICE["확인할 일<br/>연체 안내 (읽기 전용)"]
         end
         IDEM["멱등 실행기<br/>키 선점 · 응답 저장"]
         BATCH["Spring Batch · 매일 02:00<br/>연체 감지 → 연체이자 가산"]
         SVC --> IDEM
     end
-    SVC --> DB[("MySQL 8<br/>Flyway V1~V8")]
+    SVC --> DB[("MySQL 8<br/>Flyway V1~V9")]
     IDEM --> DB
     BATCH --> DB
+    NOTICE -. "숫자만 (선택)" .-> AI["Gemini API"]
 ```
 
 ### 데이터 (ERD)
 
 ![FinBank ERD](./finbank_erd.png)
 
-Flyway V1~V8 기준 11개 표입니다 — 수신·인증 4개(파랑), 여신 6개(초록), 멱등키 1개(노랑). 원본은 [`docs/erd/finbank_erd.mmd`](docs/erd/finbank_erd.mmd)(Mermaid)이고, 키만 남긴 관계도는 [`docs/erd/finbank_erd_keys.png`](docs/erd/finbank_erd_keys.png)입니다.
+Flyway V1~V9 기준 11개 표입니다 — 수신·인증 4개(파랑), 여신 6개(초록), 멱등키 1개(노랑). 원본은 [`docs/erd/finbank_erd.mmd`](docs/erd/finbank_erd.mmd)(Mermaid)이고, 키만 남긴 관계도는 [`docs/erd/finbank_erd_keys.png`](docs/erd/finbank_erd_keys.png)입니다.
 
 - **원장은 append-only** — `transaction_logs`(수신)와 `loan_transactions`(여신)는 고치거나 지우지 않고, 거래 직후 잔액을 함께 적습니다. 이체는 보내는 쪽과 받는 쪽 두 줄로 남깁니다. 대출 원장은 원금·이자·연체이자를 칸을 나눠 적고, 연체이자의 발생(`OVERDUE_INTEREST`)과 수납(`REPAYMENT`)은 같은 돈이라 더하지 않습니다.
 - **계약 조건은 스냅샷** — 대출 계약은 실행 시점의 금리·연체가산율·중도상환수수료율·상환방식을 복사합니다. 상품 조건이 바뀌어도 이미 맺은 계약은 그대로입니다.
@@ -217,23 +222,43 @@ Flyway V1~V8 기준 11개 표입니다 — 수신·인증 4개(파랑), 여신 6
 
 예외 체계는 점진 이관(expand-contract)으로 바꿨습니다 — 코드 기반 생성자를 먼저 더하고, 문자열 예외를 모두 옮긴 뒤 옛 생성자를 지웠습니다. 스프링이 던지는 요청 오류(없는 주소, 요청 방식, 형식)도 500으로 뭉치지 않고 스프링이 정한 4xx 그대로 내보냅니다 — 500은 정말 예상하지 못한 오류에만 남깁니다.
 
+### 8. 확인할 일 — 숫자는 코드가, 말은 AI가
+
+연체는 그대로 두면 매일 불어나는데, 지금까지는 대출 화면에서 회차를 하나씩 열어 봐야 알 수 있었습니다. **확인할 일** 메뉴는 연체 중인 대출마다 "지금 얼마를 내면 정상으로 돌아가는지, 그대로 두면 하루에 얼마씩 늘어나는지, 무엇부터 해야 하는지"를 한 장으로 먼저 보여 줍니다(메뉴 배지에 건수).
+
+- **새 계산을 만들지 않는다** — 안내한 금액이 실제와 다르면 안내가 오히려 해가 됩니다. 회차 납부액은 상환 코드가 빼 가는 식(원리금 + 쌓인 연체이자)을, 하루 증가분은 가산 배치가 쓰는 계산기(`OverdueInterestCalculator`)의 하루치를 그대로 씁니다. "안내한 첫 회차 금액 = 실제 상환 출금액", "정상화 금액 = 회차 스케줄 API의 합"을 통합 테스트로 고정했습니다(`NoticeApiTest`).
+- **읽기만 한다** — 잠그지 않는 읽기 전용 트랜잭션에서 계산하고, 테이블·마이그레이션을 더하지 않았습니다. 상환·배치의 락 순서와 엇갈릴 일이 없습니다. 화면을 열 때마다 서버가 그 자리에서 다시 계산합니다.
+- **문구는 사람이 쓴다** — 메시지·피하는 방법·근거는 `notice/overdue.yml`에 있고, 서버가 뜰 때 자리 이름(`{normalizeAmount}` 등)과 빈 칸을 검사해 틀리면 바로 실패합니다. 근거는 [예시 약관](docs/terms/loan-terms.md)의 조항이며, 법령은 현행 조문을 직접 확인하기 전에는 넣지 않았습니다.
+- **AI는 말만 바꾼다 (선택)** — "쉽게 설명 보기"를 누르면 서버가 숫자를 다시 계산해 금액·회차·날짜만 Gemini에 보냅니다(이름·계좌번호·대출 번호는 보내지 않습니다). 돌아온 문장의 금액·회차·날짜는 코드가 입력값과 하나씩 대조하고, 하나라도 다르거나 "31만 원"처럼 단위를 바꾸거나 조문 번호를 지어내면 버리고 기본 문구를 보여 줍니다. 꺼짐·시간 초과(5초)·한도 초과·오류도 모두 기본 문구로 바뀌고, 화면에는 출처(`AI 설명 · 금액 검사 통과` / `기본 안내 (이유)`)를 함께 적습니다. 기본은 꺼져 있어 키 없이도 모든 기능과 테스트가 돕니다.
+
+```bash
+# AI 설명 켜기 (선택) — 키는 환경변수로만. read -s로 받으면 화면·셸 기록에 남지 않는다
+read -rs NOTICE_AI_API_KEY && export NOTICE_AI_API_KEY
+NOTICE_AI_ENABLED=true NOTICE_AI_MODEL=<Google AI Studio에서 복사한 모델 이름> ./gradlew bootRun
+
+# 데모 — 미래 기준일로 실제 연체 배치를 돌려 오늘 실행한 대출을 연체로 만든다 (모든 대출 데이터를 바꾸므로 로컬에서만)
+APP_DEV_DEMO_ENABLED=true ./gradlew bootRun
+# → Swagger UI의 Dev › POST /api/dev/batch/overdue 에 baseDate(예: 두세 달 뒤 날짜)를 넣어 실행
+```
+
 ---
 
 ## 테스트와 CI
 
-테스트 **578개**가 push·PR마다 GitHub Actions에서 돕니다(성능 측정 2개는 `perf` 태그로 분리 — CI 시간이 곧 개발 피드백 속도입니다). 통합 테스트는 **실제 MySQL 8 컨테이너**에서 돕니다. 비관적 락, 조건부 UPDATE, REPEATABLE READ 스냅샷처럼 이 프로젝트가 증명하려는 동작은 DB 엔진의 특성이라, H2로 바꾸면 검증 자체가 무의미해지기 때문입니다.
+테스트 **615개**가 push·PR마다 GitHub Actions에서 돕니다(성능 측정 2개는 `perf` 태그로 분리 — CI 시간이 곧 개발 피드백 속도입니다). 통합 테스트는 **실제 MySQL 8 컨테이너**에서 돕니다. 비관적 락, 조건부 UPDATE, REPEATABLE READ 스냅샷처럼 이 프로젝트가 증명하려는 동작은 DB 엔진의 특성이라, H2로 바꾸면 검증 자체가 무의미해지기 때문입니다.
 
 | 묶음 | 개수 | 대표 테스트 |
 |---|---:|---|
-| 수신 (동시성·규칙·멱등) | 27 | `WithdrawConcurrencyTest`, `AccountServiceDeadlockTest`, `TransferIdempotencyTest`, `CashIdempotencyTest`, `AccountOpenIdempotencyTest` |
+| 수신 (동시성·규칙·멱등) | 33 | `WithdrawConcurrencyTest`, `AccountServiceDeadlockTest`, `TransferIdempotencyTest`, `CashIdempotencyTest`, `AccountOpenIdempotencyTest`, `StaleIdempotencyClaimTest` |
 | 인증 (가입·재발급·로그아웃) | 5 | `AuthServiceTest` |
 | 공통 (예외·페이지) | 8 | `GlobalExceptionHandlerTest`, `PagingPolicyTest` |
 | 여신 계산 엔진 | 270 | `ScheduleGeneratorTest`, `ScheduleGeneratorPropertyTest`(240조합) |
 | 불변식 하네스 | 190 | `CalculatorInvariantsTest`(143조합), `ScheduleCaseFileTest`(사람 10건 + AI 32건) |
 | 여신 통합 (실제 DB) | 56 | `LoanExecutionServiceTest`, `LoanRepaymentServiceTest`, `LoanRepaymentConcurrencyTest`, `LoanPrepaymentConcurrencyTest`, `PrepaymentFeeRuleTest` |
 | 배치 | 16 | `OverdueDetectionJobTest`(250건 청크 경계, 상환과 겹치는 순간), `OverdueInterestAccrualJobTest` |
+| 확인할 일 (연체 안내) | 37 | `NoticeApiTest`(안내 금액 = 실제 상환 출금액), `ExplanationVerifierTest`(AI 문장 검사), `ExplanationServiceTest`(실패 시 기본 문구), `OverdueNoticeCalculatorTest` |
 
-화면 테스트 25개(`npm test` — 토큰 재발급·금액 규칙·멱등키 재사용)도 CI의 프론트 job에서 빌드와 함께 돕니다.
+화면 테스트 29개(`npm test` — 토큰 재발급·금액 규칙·멱등키 재사용·확인할 일 API)도 CI의 프론트 job에서 빌드와 함께 돕니다.
 
 PR이 판정 기준 파일(불변식·하네스·CI 설정)을 바꾸면 `oracle-approved` 라벨 없이는 통과하지 않는 **Harness Guard**도 함께 돕니다. 가드는 PR에 담긴 코드가 아니라 기준 브랜치의 코드로 돌아서, 같은 PR이 규칙을 고쳐 스스로를 통과시킬 수 없습니다.
 
@@ -310,11 +335,13 @@ scripts/harness/fast-test.sh               # 빠른 테스트 (계산 엔진 + �
 - **정렬이 붙은 목록 쿼리** — 커버링 인덱스나 커서 기반 페이징.
 - **인증 강화** — Refresh Token을 DB에 원문으로 저장합니다(해시로 저장하는 것이 다음 단계). 로그인 시도 횟수 제한도 없고, 토큰은 브라우저 localStorage에 둡니다(HttpOnly 쿠키는 CSRF 대비와 함께 검토).
 - **멱등키 보관 기간** — 처리 중(IN_PROGRESS)에 서버가 죽은 키는 2분이 지나면 같은 내용의 재시도가 넘겨받고(같은 키로 확정되는 처리는 하나뿐이라 돈은 한 번만 움직입니다), 7일이 지난 키는 매일 새벽 지웁니다. 그래서 7일 넘게 지난 같은 키의 재시도는 새 요청으로 처리됩니다(대출 실행·상환은 원장의 멱등키 UNIQUE가 한 번 더 막습니다).
+- **확인할 일** — 화면을 열어야 봅니다(푸시·문자처럼 먼저 보내는 알림과 도달 기록은 없습니다). 연체 전환은 새벽 2시 배치가 하므로, 납부기일이 막 지난 회차는 배치가 돌기 전까지 보이지 않습니다. 근거는 예시 약관뿐이고 법령 근거는 사람이 확인해 넣어야 하며, AI 설명에는 캐시·사용자별 호출 제한이 없습니다.
 - **배포** — 초기 버전(2026-01)은 Vercel·Render·Aiven MySQL에 배포했습니다. 여신 모듈을 포함한 재배포는 운영 DB 마이그레이션 점검 후 진행합니다.
 - **하네스 자동화** — 구현 → 검사 → 검증 → 반려를 스크립트 루프로.
 
 ## 더 읽을거리
 
 - [전체 가이드](docs/FinBank_전체가이드.md) ([PDF](docs/FinBank_전체가이드.pdf)) — 설계·코드·DB·테스트를 한 권으로. 처음이라면 19장 "처음부터 따라가며 보기"부터
+- [대출 약관 (예시)](docs/terms/loan-terms.md) — 확인할 일이 근거로 보여 주는 조항과, 그 조항을 구현한 코드
 - [ERD 원본](docs/erd/) — Mermaid 파일과 다시 그리는 스크립트(`render.sh`)
 - [하네스 실전 기록](harness-reports/demo/summary.md) — 라운드별 요약
