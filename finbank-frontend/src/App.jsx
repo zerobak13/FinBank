@@ -12,13 +12,18 @@ import { SESSION_EXPIRED_EVENT, readAuth } from "./api/client";
 import { parseWon } from "./utils/formatter";
 import LoanPage from "./pages/LoanPage";
 import LoginPage from "./pages/LoginPage";
+import NoticePage from "./pages/NoticePage";
+import { noticeApi, badgeText } from "./api/noticeApi";
 
 const AMOUNT_RULE = "금액은 1원 이상, 원 단위 정수로 입력해 주세요.";
 
 export default function App() {
   const [msg, setMsg] = useState("");
   const [msgType, setMsgType] = useState("info");
-  const [menu, setMenu] = useState("account"); // account | loan
+  const [menu, setMenu] = useState("account"); // account | loan | notice
+  // 확인할 일의 "납부하러 가기"로 대출 화면을 열 때 고를 대출 — 메뉴를 직접 누르면 지운다
+  const [loanFocus, setLoanFocus] = useState(null);
+  const goMenu = (key) => { setLoanFocus(null); setMenu(key); };
   const notify = (m, type = "info") => { setMsg(m); setMsgType(type); };
 
   const { auth, saveAuth } = useAuth();
@@ -29,6 +34,9 @@ export default function App() {
     saveAuth(null);
     setAccounts([]);
     setSelected(null);
+    setNotices([]);
+    setNoticesLoaded(false);
+    setLoanFocus(null);
     notify(message, type);
   };
   const handleLogout = () => {
@@ -52,6 +60,21 @@ export default function App() {
   }, []);
 
   const [initialDeposit, setInitialDeposit] = useState("");
+
+  // 확인할 일(연체 안내) — 메뉴를 바꿀 때마다 다시 불러 배지를 맞춘다(대출 화면에서 상환하고 돌아오면 줄어든다).
+  // 배지는 부가 정보라 실패해도 다른 화면을 막지 않는다 — 확인할 일 화면을 보고 있을 때만 오류를 알린다
+  const [notices, setNotices] = useState([]);
+  const [noticesLoaded, setNoticesLoaded] = useState(false);
+  const loadNotices = async () => {
+    try {
+      setNotices(await noticeApi.list());
+    } catch (e) {
+      if (menu === "notice") notify(e.message, "error");
+    } finally {
+      setNoticesLoaded(true);
+    }
+  };
+  useEffect(() => { if (auth?.token) loadNotices(); }, [auth?.token, menu]);
 
   useEffect(() => { if (auth?.token) loadAccounts(); }, [auth?.token]);
 
@@ -160,12 +183,16 @@ export default function App() {
   }
 
   return (
-      <Layout auth={auth} menu={menu} setMenu={setMenu} handleLogout={handleLogout}>
+      <Layout auth={auth} menu={menu} setMenu={goMenu} handleLogout={handleLogout}
+              badges={{ notice: badgeText(notices.length) }}>
         {menu === "loan" ? (
             // 사용자가 바뀌면 대출 화면을 새로 그린다 — 앞 사용자가 고른 대출이 남아 있으면 남의 대출을 조회해 403이 난다
             <LoanPage key={auth?.email ?? "guest"}
                       auth={auth} accounts={accounts} loading={loading} setLoading={setLoading} notify={notify}
-                      onBalanceChanged={refreshSilently} />
+                      onBalanceChanged={refreshSilently} focusLoanId={loanFocus} />
+        ) : menu === "notice" ? (
+            <NoticePage notices={notices} loaded={noticesLoaded} onReload={loadNotices}
+                        onGoLoan={(loanId) => { setLoanFocus(loanId); setMenu("loan"); }} notify={notify} />
         ) : (
         <div className="max-w-6xl mx-auto px-6 py-6 grid grid-cols-12 gap-6">
           <aside className="col-span-3 space-y-4">

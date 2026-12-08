@@ -1,0 +1,27 @@
+# 연체 안내 문구 — 사람이 쓰고 고친다. AI가 만들지 않는다.
+#
+# {중괄호} 자리에는 서버가 계산한 값이 들어간다:
+#   installments(연체 회차 "3, 4"), firstPayInstallment(먼저 낼 회차), firstPayAmount(그 회차를 내면 빠지는 금액),
+#   normalizeAmount(밀린 회차를 모두 낼 때 금액), dailyIncrease(그대로 두면 하루에 늘어나는 연체이자),
+#   shortfallForFirst(먼저 낼 회차에 모자란 연결계좌 금액), overdueSince(가장 오래된 연체 회차의 납부기일 "11월 11일")
+# 모르는 자리 이름을 쓰거나 문구를 비우면 서버가 뜰 때 바로 실패한다(OverdueNoticeRenderer).
+#
+# 근거(bases)에 법령을 넣을 때는 국가법령정보센터에서 현행 조문을 직접 확인한 뒤 source·summary·url을 적는다.
+# 확인 전에는 FinBank 약관(docs/terms/loan-terms.md)만 보여 준다.
+app:
+  notice:
+    overdue:
+      message: "{installments}회차가 연체 중이에요({overdueSince} 납부분부터). 지금 {normalizeAmount}을 내면 정상으로 돌아가고, 그대로 두면 연체이자가 하루 {dailyIncrease}씩 늘어나요."
+      actions:
+        - text: "{firstPayInstallment}회차({firstPayAmount})를 먼저 납부하세요. 밀린 회차는 오래된 것부터만 낼 수 있어요."
+        - when: SHORTFALL_FOR_FIRST
+          text: "연결계좌에 {shortfallForFirst} 이상 입금해야 {firstPayInstallment}회차를 낼 수 있어요."
+        - when: MULTIPLE_INSTALLMENTS
+          text: "밀린 회차를 모두 내면({normalizeAmount}) 정상으로 돌아가고 연체이자가 더 늘지 않아요."
+      bases:
+        - id: TERMS-ORDER
+          source: "FinBank 대출 약관 제3조 (회차 납부 순서)"
+          summary: "밀린 회차는 가장 오래된 것부터 차례대로만 낼 수 있어요. 회차를 낼 때는 그 회차의 원리금과 쌓인 연체이자를 함께 내요."
+        - id: TERMS-PENALTY
+          source: "FinBank 대출 약관 제4조 (연체이자)"
+          summary: "납부기일이 지난 회차의 원리금에 (약정금리 + 연체가산율, 연 20% 상한)으로 하루 단위 연체이자가 붙어요. 매일 새벽에 그날까지의 이자가 더해져요."
