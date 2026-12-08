@@ -15,6 +15,9 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.net.SocketTimeoutException;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * "쉽게 설명 보기" — 계산 → AI → 검사 → 실패하면 기본 문구.
@@ -24,6 +27,11 @@ import java.net.SocketTimeoutException;
  *
  * <p>어떤 실패든 화면은 깨지지 않는다 — 꺼짐·시간 초과·한도 초과·오류·검사 탈락이면 기본 문구와 이유를 돌려준다.
  * 로그에는 결과와 이유, 걸린 시간만 남긴다(AI에 보낸 값·받은 문장·키는 남기지 않는다).</p>
+ *
+ * <p><b>같은 숫자로 검사를 통과한 설명은 기억한다.</b> 다시 눌러도 AI를 다시 부르지 않아 무료 한도를 아끼고 같은 숫자에는
+ * 같은 설명이 나온다. 열쇠는 AI에 보낸 값 그대로(금액·회차·날짜뿐, 개인정보 없음)이고, 소유자 확인을 거친 뒤에만 찾는다.
+ * 연체이자가 쌓이거나 회차를 내면 숫자가 바뀌어 다시 부른다. 실패는 기억하지 않는다(다시 누르면 다시 시도).
+ * 서버 메모리에 최대 {@value #REMEMBER_LIMIT}건 — 오래 안 쓴 것부터 버리고, 서버를 다시 켜면 비워진다.</p>
  */
 @Service
 public class ExplanationService {
@@ -35,6 +43,17 @@ public class ExplanationService {
     private final ExplanationModel model;
     private final ExplanationVerifier verifier;
     private final NoticeAiProperties properties;
+
+    static final int REMEMBER_LIMIT = 1000;
+
+    /** 검사를 통과한 설명 — AI에 보낸 값 → 문장. 접근 순서 LinkedHashMap이라 넘치면 가장 오래 안 쓴 것부터 버린다 */
+    private final Map<ExplanationPrompt, String> passed = Collections.synchronizedMap(
+            new LinkedHashMap<ExplanationPrompt, String>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<ExplanationPrompt, String> eldest) {
+                    return size() > REMEMBER_LIMIT;
+                }
+            });
 
     public ExplanationService(NoticeQueryService noticeQueryService, OverdueNoticeRenderer renderer,
                               ExplanationModel model, ExplanationVerifier verifier, NoticeAiProperties properties) {
@@ -52,8 +71,17 @@ public class ExplanationService {
             return ExplanationResponse.template(fallback, FallbackReason.AI_DISABLED);
         }
 
+        ExplanationPrompt prompt = ExplanationPrompt.from(facts);
+        String remembered = passed.get(prompt);
+        if (remembered != null) {   // 같은 숫자로 이미 통과한 설명 — AI를 다시 부르지 않는다
+            return ExplanationResponse.ai(remembered);
+        }
+
         long started = System.nanoTime();
-        ExplanationResponse result = ask(ExplanationPrompt.from(facts), fallback);
+        ExplanationResponse result = ask(prompt, fallback);
+        if (ExplanationResponse.SOURCE_AI.equals(result.source())) {
+            passed.put(prompt, result.message());
+        }
         log.info("[연체 안내 설명] source={} reason={} {}ms", result.source(),
                 result.reason() == null ? "-" : result.reason(), (System.nanoTime() - started) / 1_000_000);
         return result;

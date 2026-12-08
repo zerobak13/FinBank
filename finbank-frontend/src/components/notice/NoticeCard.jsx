@@ -4,7 +4,8 @@ import { formatCurrency } from "../../utils/formatter";
 
 /**
  * 연체 안내 한 장 — 숫자는 서버가 계산한 값을 그대로 보여 준다(화면에서 계산하지 않는다).
- * "쉽게 설명 보기"를 누를 때만 AI를 부르고, 금액 검사를 통과했는지(또는 왜 기본 안내인지) 함께 보여 준다.
+ * "쉽게 설명 보기"를 누를 때만 AI를 부르고, 숫자 검사를 통과했는지(또는 왜 기본 안내인지) 함께 보여 준다.
+ * 통과한 설명이 나오면 버튼을 감춘다 — 같은 숫자면 서버도 기억한 설명을 돌려줄 뿐이다.
  */
 export default function NoticeCard({ notice, onGoLoan, notify }) {
     const [explanation, setExplanation] = useState(null);
@@ -71,10 +72,12 @@ export default function NoticeCard({ notice, onGoLoan, notify }) {
             )}
 
             <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={explain} disabled={explaining}
-                        className="px-3 py-1.5 rounded-lg text-sm bg-blue-500 hover:bg-blue-600 disabled:opacity-60 font-semibold">
-                    {explaining ? "설명을 만드는 중..." : explanation ? "다시 설명 보기" : "쉽게 설명 보기"}
-                </button>
+                {explanation?.source !== "AI" && (
+                    <button type="button" onClick={explain} disabled={explaining}
+                            className="px-3 py-1.5 rounded-lg text-sm bg-blue-500 hover:bg-blue-600 disabled:opacity-60 font-semibold">
+                        {explaining ? "설명을 만드는 중..." : explanation ? "다시 설명 보기" : "쉽게 설명 보기"}
+                    </button>
+                )}
                 <button type="button" onClick={() => onGoLoan(notice.loanId)}
                         className="px-3 py-1.5 rounded-lg text-sm border border-slate-600 hover:bg-slate-800">
                     납부하러 가기 →

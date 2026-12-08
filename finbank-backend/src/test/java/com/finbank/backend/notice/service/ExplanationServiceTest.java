@@ -22,6 +22,8 @@ import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
@@ -106,6 +108,38 @@ class ExplanationServiceTest {
         assertFallback(explain(ai(true, "test-key"), prompt -> {
             throw new ResourceAccessException("I/O error: Connection refused", new ConnectException("Connection refused"));
         }), "AI_ERROR");
+    }
+
+    @Test
+    @DisplayName("같은 숫자로 통과한 설명은 기억한다 — 다시 눌러도 AI를 다시 부르지 않고, 탈락했거나 숫자가 바뀌면 다시 부른다")
+    void passedExplanation_isRemembered() {
+        AtomicReference<OverdueFacts> current = new AtomicReference<>(FACTS);
+        NoticeQueryService query = new NoticeQueryService(null, null, null, null, null) {
+            @Override
+            public OverdueFacts overdueFacts(Long loanId) {
+                return current.get();
+            }
+        };
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<String> answer = new AtomicReference<>("지금 312,500원을 내면 정상으로 돌아가요.");   // 처음엔 금액이 틀린 문장
+        ExplanationService service = new ExplanationService(query, RENDERER, prompt -> {
+            calls.incrementAndGet();
+            return answer.get();
+        }, new ExplanationVerifier(), ai(true, "test-key"));
+
+        assertFallback(service.explain(12L), "UNKNOWN_AMOUNT");   // 탈락은 기억하지 않는다
+        answer.set("3, 4회차가 밀려 있어요. 지금 312,400원을 내면 정상으로 돌아가요.");
+        assertThat(service.explain(12L).source()).isEqualTo(ExplanationResponse.SOURCE_AI);
+        assertThat(service.explain(12L).message()).isEqualTo("3, 4회차가 밀려 있어요. 지금 312,400원을 내면 정상으로 돌아가요.");
+        assertThat(calls.get()).isEqualTo(2);   // 세 번째는 기억한 설명 — AI를 부르지 않았다
+
+        // 하루가 지나 연체이자가 쌓이면 하루 증가분이 바뀐다 → 다른 숫자라 다시 부른다
+        current.set(new OverdueFacts(12L, LocalDate.parse("2026-11-11"),
+                List.of(due(3, "2026-11-11"), due(4, "2026-12-11")),
+                new BigDecimal("312400"), new BigDecimal("77"), due(3, "2026-11-11"),
+                new BigDecimal("104200"), new BigDecimal("52000"), new BigDecimal("208200")));
+        assertThat(service.explain(12L).source()).isEqualTo(ExplanationResponse.SOURCE_AI);
+        assertThat(calls.get()).isEqualTo(3);
     }
 
     @Test
