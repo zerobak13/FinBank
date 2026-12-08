@@ -15,12 +15,12 @@ import { createKeyRing } from "../api/idempotency";
 
 const won = (v) => Number(v ?? 0).toLocaleString("ko-KR");
 
-export default function LoanPage({ auth, accounts = [], loading, setLoading, notify, onBalanceChanged }) {
+export default function LoanPage({ auth, accounts = [], loading, setLoading, notify, onBalanceChanged, focusLoanId = null }) {
     const [products, setProducts] = useState(null);   // null = 불러오는 중
     const [selectedProduct, setSelectedProduct] = useState(null);
     const [applications, setApplications] = useState([]);
     const [loans, setLoans] = useState([]);
-    const [selectedLoanId, setSelectedLoanId] = useState(null);
+    const [selectedLoanId, setSelectedLoanId] = useState(focusLoanId);   // 확인할 일에서 왔으면 그 대출부터
     const [schedules, setSchedules] = useState([]);
     const [apiReady, setApiReady] = useState(false);
     const keys = useRef(createKeyRing()).current;   // 사용자가 바뀌면 이 화면이 새로 그려져 키도 새로 시작한다
@@ -69,9 +69,18 @@ export default function LoanPage({ auth, accounts = [], loading, setLoading, not
             }
             await loadApplications();
             const list = await loadLoans();
-            if (list.length) setSelectedLoanId((prev) => prev ?? list[0].loanId);
+            if (list.length) setSelectedLoanId((prev) => (list.some((l) => l.loanId === prev) ? prev : list[0].loanId));
         })();
     }, [auth?.token]);
+
+    // 확인할 일의 "납부하러 가기"로 왔으면 대출 목록이 그려진 뒤 상환 영역을 한 번 보여 준다
+    const repaymentRef = useRef(null);
+    const focusShown = useRef(false);
+    useEffect(() => {
+        if (!focusLoanId || focusShown.current || !loans.some((l) => l.loanId === focusLoanId)) return;
+        focusShown.current = true;
+        repaymentRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, [loans, focusLoanId]);
 
     useEffect(() => { loadSchedules(selectedLoanId); }, [selectedLoanId]);
 
@@ -212,15 +221,17 @@ export default function LoanPage({ auth, accounts = [], loading, setLoading, not
                 </aside>
             </div>
 
-            <LoanRepaymentPanel
-                loans={loans}
-                selectedLoanId={selectedLoanId}
-                onSelectLoan={setSelectedLoanId}
-                schedules={schedules}
-                busy={loading}
-                onRepay={handleRepay}
-                onPrepay={handlePrepay}
-            />
+            <div ref={repaymentRef} className="scroll-mt-6">
+                <LoanRepaymentPanel
+                    loans={loans}
+                    selectedLoanId={selectedLoanId}
+                    onSelectLoan={setSelectedLoanId}
+                    schedules={schedules}
+                    busy={loading}
+                    onRepay={handleRepay}
+                    onPrepay={handlePrepay}
+                />
+            </div>
         </div>
     );
 }

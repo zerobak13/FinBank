@@ -21,6 +21,9 @@ export default function App() {
   const [msg, setMsg] = useState("");
   const [msgType, setMsgType] = useState("info");
   const [menu, setMenu] = useState("account"); // account | loan | notice
+  // 확인할 일의 "납부하러 가기"로 대출 화면을 열 때 고를 대출 — 메뉴를 직접 누르면 지운다
+  const [loanFocus, setLoanFocus] = useState(null);
+  const goMenu = (key) => { setLoanFocus(null); setMenu(key); };
   const notify = (m, type = "info") => { setMsg(m); setMsgType(type); };
 
   const { auth, saveAuth } = useAuth();
@@ -33,6 +36,7 @@ export default function App() {
     setSelected(null);
     setNotices([]);
     setNoticesLoaded(false);
+    setLoanFocus(null);
     notify(message, type);
   };
   const handleLogout = () => {
@@ -179,16 +183,16 @@ export default function App() {
   }
 
   return (
-      <Layout auth={auth} menu={menu} setMenu={setMenu} handleLogout={handleLogout}
+      <Layout auth={auth} menu={menu} setMenu={goMenu} handleLogout={handleLogout}
               badges={{ notice: badgeText(notices.length) }}>
         {menu === "loan" ? (
             // 사용자가 바뀌면 대출 화면을 새로 그린다 — 앞 사용자가 고른 대출이 남아 있으면 남의 대출을 조회해 403이 난다
             <LoanPage key={auth?.email ?? "guest"}
                       auth={auth} accounts={accounts} loading={loading} setLoading={setLoading} notify={notify}
-                      onBalanceChanged={refreshSilently} />
+                      onBalanceChanged={refreshSilently} focusLoanId={loanFocus} />
         ) : menu === "notice" ? (
             <NoticePage notices={notices} loaded={noticesLoaded} onReload={loadNotices}
-                        onGoLoan={() => setMenu("loan")} notify={notify} />
+                        onGoLoan={(loanId) => { setLoanFocus(loanId); setMenu("loan"); }} notify={notify} />
         ) : (
         <div className="max-w-6xl mx-auto px-6 py-6 grid grid-cols-12 gap-6">
           <aside className="col-span-3 space-y-4">

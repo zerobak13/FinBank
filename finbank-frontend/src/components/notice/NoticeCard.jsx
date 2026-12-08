@@ -75,7 +75,7 @@ export default function NoticeCard({ notice, onGoLoan, notify }) {
                         className="px-3 py-1.5 rounded-lg text-sm bg-blue-500 hover:bg-blue-600 disabled:opacity-60 font-semibold">
                     {explaining ? "설명을 만드는 중..." : explanation ? "다시 설명 보기" : "쉽게 설명 보기"}
                 </button>
-                <button type="button" onClick={onGoLoan}
+                <button type="button" onClick={() => onGoLoan(notice.loanId)}
                         className="px-3 py-1.5 rounded-lg text-sm border border-slate-600 hover:bg-slate-800">
                     납부하러 가기 →
                 </button>
